@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>StairGate</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f7f7f5,#161719);--panel:light-dark(#fff,#1e2023);--fg:light-dark(#1c1d1f,#e6e6e3);--dim:light-dark(#63666b,#9a9da3);--line:light-dark(#dddcd7,#32353a);--bad:light-dark(#b3261e,#ff8a80);--warn:light-dark(#8a5a00,#f0bf5f);--ok:light-dark(#1f6b3a,#7ccf98)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line)}
+h1{font-size:16px;margin:0}h2{font-size:14px;margin:0 0 8px}
+header span{color:var(--dim);flex:1}
+main{padding:24px;display:grid;gap:28px;max-width:1500px}
+table{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line)}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
+td.t{white-space:normal;overflow-wrap:anywhere;width:100%}
+th{color:var(--dim);font-weight:500;font-size:12px}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.pick{cursor:pointer}tr.pick:hover,tr[aria-selected=true]{background:color-mix(in srgb,var(--fg) 6%,transparent)}
+code{font:12px/1.5 ui-monospace,monospace}
+button{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--dim)}button.stop{color:var(--bad);border-color:currentColor}
+button:focus-visible,tr:focus-visible{outline:2px solid var(--fg);outline-offset:1px}
+.bad{color:var(--bad)}.warn{color:var(--warn)}.ok{color:var(--ok)}.dim{color:var(--dim)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0 0 16px}dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
+#msg:empty{display:none}#msg{padding:8px 24px;border-bottom:1px solid var(--line);color:var(--bad)}
+.wrap{overflow-x:auto}.stale main{opacity:.45}
+</style>
+<header><h1>StairGate</h1><span id="when">Connecting</span><button class="stop" id="all">Stop every agent</button></header>
+<div id="msg" role="alert"></div>
+<main>
+<section><h2>Waiting for approval</h2><div class="wrap" id="reqs"></div></section>
+<section><h2>Agents</h2><div class="wrap" id="list"></div></section>
+<section id="detail" hidden></section>
+</main>
+<script>
+const token = location.hash.slice(1) || sessionStorage.t || "";
+sessionStorage.t = token; history.replaceState(null, "", "/");
+const $ = id => document.getElementById(id);
+// Every value goes in as text. Names, paths and reasons come from agents.
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.map(k => k ?? "")); return e; };
+const table = (heads, rows) => el("table", {}, el("thead", {}, el("tr", {}, ...heads.map(h => el("th", { className: h[1] || "", textContent: h[0] })))), el("tbody", {}, ...rows));
+const num = n => (n ?? 0).toLocaleString("en-GB"), mb = n => (n ?? 0) < 1e6 ? ((n ?? 0) / 1e3).toFixed(1) + " kB" : (n / 1e6).toFixed(1) + " MB";
+const cost = u => u.model_requests && !u.cost_known ? "unknown" : "$" + (u.estimated_cost_usd ?? 0).toFixed(4);
+let selected = "";
+async function call(path, method = "GET") {
+  const r = await fetch("/api/" + path, { method, headers: { Authorization: "Bearer " + token } });
+  const b = await r.json(); if (!r.ok) throw new Error(b.error); return b;
+}
+const act = (label, path, ask, cls = "") => el("button", { textContent: label, className: cls, onclick: async ev => {
+  ev.stopPropagation(); if (ask && !confirm(ask)) return; ev.target.disabled = true;
+  try { await call(path, "POST"); $("msg").textContent = ""; } catch (e) { $("msg").textContent = e.message; } refresh(); } });
+function phase(s) {
+  if (s.phase !== "done") return s.live ? el("span", { className: s.phase === "awaiting_approval" ? "warn" : "ok", textContent: s.phase.replaceAll("_", " ") }) : el("span", { className: "bad", textContent: "controller lost" });
+  return el("span", { className: s.outcome === "succeeded" ? "dim" : s.outcome === "enforcement_failure" ? "bad" : "warn", textContent: s.outcome.replaceAll("_", " ") });
+}
+function evs(list) {
+  if (!list?.length) return el("p", { className: "dim", textContent: "None recorded." });
+  return table([["Time"], ["Source"], ["Decision"], ["Event"], ["Evidence"]], list.toReversed().map(e => el("tr", {},
+    el("td", { textContent: e.time.slice(11, 19) }), el("td", { textContent: e.source === "agent" ? "agent (self-reported)" : e.source }),
+    el("td", { textContent: e.decision, className: e.decision === "deny" || e.decision === "error" ? "bad" : "" }),
+    el("td", { textContent: e.category + "/" + e.action }), el("td", { className: "t" }, el("code", { textContent: JSON.stringify(e.evidence ?? {}).slice(0, 400) })))));
+}
+async function detail() {
+  const d = $("detail"); d.hidden = !selected; if (!selected) return;
+  const { state: s, denied, network, recent, integrity: v } = await call("session/" + selected);
+  const facts = el("dl"), add = (k, x) => facts.append(el("dt", { textContent: k }), el("dd", {}, x));
+  add("Repository", s.repository); add("Profile", s.profile + ", policy " + s.policy.slice(0, 19)); add("Deadline", new Date(s.deadline).toLocaleString("en-GB"));
+  if (s.reason) add("Reason", s.reason);
+  if (s.stats) add("Resources", `${(s.stats.CPUSeconds ?? 0).toFixed(1)} CPU s, peak ${mb(s.stats.MemoryPeak)}, ${num(s.stats.PIDs)} processes, workspace ${mb(s.stats.WorkspaceUsed)}`);
+  add("Network", `${mb(s.usage.bytes_out)} out, ${mb(s.usage.bytes_in)} in, ${num(s.usage.denied)} refused`);
+  if (s.deferred?.length) add("Runs later outside the sandbox", s.deferred.join(", "));
+  add("Audit log", el("span", { className: v.valid ? "ok" : s.live && !v.problems?.length ? "dim" : "bad", textContent: `${s.live && !v.valid ? "being written" : v.status}, ${num(v.events)} events` }));
+  const b = el("div", { className: "row" }, el("h2", { textContent: s.agent + " " + s.session }));
+  if (s.phase !== "done") b.append(act("Suspend", `session/${s.session}/suspend`), act("Resume", `session/${s.session}/resume`),
+    s.network_off ? act("Restore network", `session/${s.session}/network-on`) : act("Cut network", `session/${s.session}/network-off`),
+    act("Stop and quarantine", `session/${s.session}/quarantine`, "Stop this agent and keep its raw workspace?", "stop"), act("Stop", `session/${s.session}/kill`, "Stop this agent?", "stop"));
+  d.replaceChildren(b, facts, el("h2", { textContent: "Refused" }), evs(denied), el("br"), el("h2", { textContent: "Network" }), evs(network), el("br"), el("h2", { textContent: "Latest events" }), evs(recent));
+}
+async function refresh() {
+  try {
+    const o = await call("overview"); document.body.className = "";
+    $("when").textContent = "Updated " + new Date(o.time).toLocaleTimeString("en-GB") + ". Costs are estimates.";
+    $("reqs").replaceChildren(o.requests.length ? table([["Request"], ["Operation"], ["Target"], ["Reason given by the agent"], ["Approvals", "n"], ["Approve in a terminal"], [""]], o.requests.map(r => el("tr", {},
+      el("td", { textContent: r.id }), el("td", { textContent: r.operation.op }), el("td", {}, el("code", { textContent: r.operation.target })), el("td", { className: "t", textContent: r.reason }),
+      el("td", { className: "n", textContent: `${r.approvals?.length ?? 0} of ${r.rule.tiers}` }), el("td", {}, el("code", { textContent: `stairgate approve ${r.id} --as NAME` })),
+      el("td", {}, act("Deny", `request/${r.id}/deny`))))) : el("p", { className: "dim", textContent: "Nothing is waiting." }));
+    $("list").replaceChildren(o.sessions.length ? table([["Agent"], ["Session"], ["Profile"], ["State"], ["Attempt", "n"], ["Tokens", "n"], ["Est. cost", "n"], ["Violations", "n"], ["Changes", "n"]], o.sessions.map(s => {
+      const pick = () => { selected = selected === s.session ? "" : s.session; refresh(); };
+      const tr = el("tr", { className: "pick", tabIndex: 0, onclick: pick, onkeydown: e => { if (e.key === "Enter") pick(); } },
+        el("td", { textContent: s.agent }), el("td", {}, el("code", { textContent: s.session })), el("td", { textContent: s.profile }), el("td", {}, phase(s)),
+        el("td", { className: "n", textContent: `${s.attempt} of ${s.attempts}` }), el("td", { className: "n", textContent: num(s.usage.input_tokens + s.usage.output_tokens + s.usage.cache_read_tokens + s.usage.cache_write_tokens) }),
+        el("td", { className: "n", textContent: cost(s.usage) }), el("td", { className: "n " + (s.violations ? "warn" : ""), textContent: num(s.violations) }), el("td", { className: "n", textContent: num(s.changes) }));
+      tr.setAttribute("aria-selected", s.session === selected); return tr; })) : el("p", { className: "dim", textContent: "No agents have run yet. Start one with stairgate run claude." }));
+    await detail();
+  } catch (e) { document.body.className = "stale"; $("when").textContent = "Not connected. Anything below is out of date"; $("msg").textContent = e.message; }
+}
+$("all").onclick = async () => { if (!confirm("Stop every running agent now?")) return; try { await call("kill-all", "POST"); } catch (e) { $("msg").textContent = e.message; } refresh(); };
+addEventListener("hashchange", () => location.reload()); // a newly printed address opened in this tab
+refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+</script>
+</html>

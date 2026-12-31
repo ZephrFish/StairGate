@@ -1,0 +1,105 @@
+// StairGate process, file and connection observer. $1 is the cgroup v2 ID of
+// the worker. Hooks sit on kernel functions, not syscalls, so names come from
+// the kernel's own copy (no race with the caller's memory) and every syscall
+// variant, ABI and io_uring share one path.
+//
+// Line framing: "<kind> <pid> <ppid> <a> <b> <comm as 16 hex bytes> <string>\n".
+// The one free-form string is always last, and bpftrace JSON-escapes the line.
+// argv and environment are never read: they can hold secrets.
+config = {
+	max_strlen = 1024;
+	perf_rb_pages = 16384;
+	max_map_keys = 8192;
+	str_trunc_trailer = "";
+	missing_probes = "error";
+}
+
+rawtracepoint:sched_process_exec /cgroup == (uint64)$1/ {
+	printf("exec %d %d 0 0 %rh %s\n", pid, curtask->real_parent->tgid, buf(comm, 16), str(((struct linux_binprm *)arg2)->filename));
+}
+
+// Threads are skipped: only new thread groups are processes.
+fentry:vmlinux:wake_up_new_task /cgroup == (uint64)$1 && args.p->pid == args.p->tgid/ {
+	printf("fork %d %d 0 0 %rh \n", args.p->tgid, args.p->real_parent->tgid, buf(comm, 16));
+}
+
+// Last thread of the process only. a = signal, b = exit status.
+tracepoint:sched:sched_process_exit /cgroup == (uint64)$1 && curtask->signal->live.counter == 0/ {
+	printf("exit %d %d %d %d %rh \n", pid, curtask->real_parent->tgid, curtask->exit_code & 0x7f, (curtask->exit_code >> 8) & 0xff, buf(comm, 16));
+}
+
+// overlayfs opens the lower directory through dentry_open while serving an open
+// that is already reported.
+fentry:vmlinux:dentry_open /cgroup == (uint64)$1/ { @internal[tid] = 1; }
+fexit:vmlinux:dentry_open /cgroup == (uint64)$1/ { delete(@internal, tid); }
+
+// Successful opens, with the path resolved by the kernel relative to the
+// worker's root. 0x2000000 is FMODE_BACKING (overlayfs inner file).
+// Dropped at the source: read-only opens of system files, except the parts of
+// /proc that expose another process's memory or environment. /dev/null always.
+fexit:vmlinux:security_file_open
+/cgroup == (uint64)$1 && retval == 0 && (args.file->f_mode & 0x2000000) == 0 && !@internal[tid]/ {
+	$path = path(args.file->f_path);
+	if ($path == "/dev/null") {
+		return;
+	}
+	if ((args.file->f_flags & 01103) == 0) {
+		if (strncmp($path, "/usr/", 5) == 0 || strncmp($path, "/lib/", 5) == 0 || $path == "/etc/ld.so.cache") {
+			return;
+		}
+		if (strncmp($path, "/proc/", 6) == 0) {
+			$name = str(args.file->f_path.dentry->d_name.name, 16);
+			if ($name != "environ" && $name != "mem") {
+				return;
+			}
+		}
+	}
+	printf("open %d %d %d 0 %rh %s\n", pid, curtask->real_parent->tgid, args.file->f_flags, buf(comm, 16), $path);
+}
+
+// Failed opens, always, with the path as the caller gave it.
+fexit:vmlinux:do_filp_open /cgroup == (uint64)$1 && (int64)retval < 0 && (int64)retval >= -4095/ {
+	printf("open %d %d %d %d %rh %s\n", pid, curtask->real_parent->tgid, args.op->open_flag, (int64)retval, buf(comm, 16), str(args.pathname->name));
+}
+
+// These functions free the name before returning, so it is kept from entry.
+fentry:vmlinux:do_unlinkat, fentry:vmlinux:do_rmdir /cgroup == (uint64)$1/ {
+	@name[tid] = str(args.name->name);
+}
+fexit:vmlinux:do_unlinkat, fexit:vmlinux:do_rmdir /cgroup == (uint64)$1/ {
+	printf("unlink %d %d 0 %d %rh %s\n", pid, curtask->real_parent->tgid, retval, buf(comm, 16), @name[tid]);
+	delete(@name, tid);
+}
+
+// The old name goes first as exactly 1000 zero-padded hex bytes, so that the new
+// one can be the free-form string.
+fentry:vmlinux:do_renameat2 /cgroup == (uint64)$1/ {
+	@name[tid] = str(args.from->name);
+	@to[tid] = str(args.to->name);
+}
+fexit:vmlinux:do_renameat2 /cgroup == (uint64)$1/ {
+	printf("rename %d %d %d %d %rh %rh %s\n", pid, curtask->real_parent->tgid, args.flags, retval, buf(comm, 16), buf(@name[tid], 1000), @to[tid]);
+	delete(@name, tid);
+	delete(@to, tid);
+}
+
+// a = port, or address family for the ones that have no name here.
+fexit:vmlinux:__sys_connect_file /cgroup == (uint64)$1/ {
+	$family = args.address->ss_family;
+	if ($family == 2) {
+		$in = (struct sockaddr_in *)args.address;
+		printf("inet %d %d %d %d %rh %s\n", pid, curtask->real_parent->tgid, bswap($in->sin_port), retval, buf(comm, 16), ntop($in->sin_addr.s_addr));
+	} else if ($family == 10) {
+		$in6 = (struct sockaddr_in6 *)args.address;
+		printf("inet %d %d %d %d %rh %s\n", pid, curtask->real_parent->tgid, bswap($in6->sin6_port), retval, buf(comm, 16), ntop($in6->sin6_addr.in6_u.u6_addr8));
+	} else if ($family == 1) {
+		$name = (uint8 *)args.address + 2;
+		if (args.addrlen > 2 && *$name == 0) {
+			printf("abstract %d %d 0 %d %rh %s\n", pid, curtask->real_parent->tgid, retval, buf(comm, 16), str($name + 1, (uint64)args.addrlen - 2));
+		} else {
+			printf("unix %d %d 0 %d %rh %s\n", pid, curtask->real_parent->tgid, retval, buf(comm, 16), str($name, (uint64)args.addrlen - 1));
+		}
+	} else {
+		printf("connect %d %d %d %d %rh \n", pid, curtask->real_parent->tgid, $family, retval, buf(comm, 16));
+	}
+}

@@ -1,0 +1,31 @@
+# Reads the workspace and talks to the model. Nothing else, and nothing can be approved.
+version: 1
+kind: profile
+name: readonly
+filesystem:
+  workspace: ro
+network:
+  egress: []
+model:
+  allow: ["claude-opus-*", "claude-sonnet-*", "claude-haiku-*", "claude-fable-*", "gpt-*"]
+  telemetry: false
+dlp:
+  formats: redact
+  entropy: detect
+  canary: block
+limits:
+  max_agents: 4
+  duration: 2h
+  attempts: 1
+  cpus: 2
+  memory: 4GiB
+  pids: 512
+  workspace: 4GiB
+  max_tokens: 20000000
+  max_cost_usd: 25
+approvals:
+  operations: {}
+  unattended: terminate
+credentials: []
+observability:
+  process: required
