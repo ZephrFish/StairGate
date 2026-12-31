@@ -11,17 +11,25 @@ and nothing touches your repository until you've approved it.
 
 ## Quick start
 
-You'll need Go 1.27, Docker's command line, git and Colima if you're on macOS. If you want to use your own Claude or ChatGPT
-plan then you'll also need Claude Code or Codex installed.
+You'll need Docker's command line, git and Colima if you're on macOS (also Claude Code or Codex if you want to use your own
+Claude or ChatGPT plan). If you've got an Apple Silicon Mac then you can grab the
+[latest release](https://github.com/ZephrFish/StairGate/releases/latest):
 
 ```sh
-make build
-./dist/stairgate setup                  # starts the VM and signs in to Claude and ChatGPT
-./dist/stairgate approvers add me       # so that you can approve patches
+curl -L https://github.com/ZephrFish/StairGate/releases/download/v0.1.0/stairgate-v0.1.0-macos-arm64.tar.gz | tar xz
+cd stairgate-v0.1.0-macos-arm64
+```
 
-./dist/stairgate run claude --repo ~/src/shop --check '["go","test","./..."]' -- "Fix the failing tests"
-./dist/stairgate apply SESSION          # shows the patch, then asks
-./dist/stairgate ui                     # watch, pause and stop agents in a local page
+For anything else (or if you'd rather build it yourself) you'll need Go 1.27, then clone the repository, run `make build` and
+`cd dist`. After that it's the same either way:
+
+```sh
+./stairgate setup                  # starts the VM and signs in to Claude and ChatGPT
+./stairgate approvers add me       # so that you can approve patches
+
+./stairgate run claude --repo ~/src/shop --check '["go","test","./..."]' -- "Fix the failing tests"
+./stairgate apply SESSION          # shows the patch, then asks
+./stairgate ui                     # watch, pause and stop agents in a local page
 ```
 
 The [guide](docs/guide.md) covers the rest, including toolchains, profiles, API keys and running one agent after another.

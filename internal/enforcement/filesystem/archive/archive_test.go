@@ -133,8 +133,13 @@ func TestExtractAccepts(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
 	}
-	if fi, err := os.Stat(filepath.Join(d, "bin/run")); err != nil || fi.Mode() != 0o755 {
-		t.Errorf("mode %v %v", fi.Mode(), err)
+	fi, err := os.Stat(filepath.Join(d, "bin/run"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// At most 0755, without the setuid and setgid bits. The umask may remove more.
+	if fi.Mode()&^0o055 != 0o700 {
+		t.Errorf("mode %v", fi.Mode())
 	}
 }
 

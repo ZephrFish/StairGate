@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -273,8 +274,12 @@ func tree(t *testing.T, root string) map[string]string {
 			return err
 		}
 		fi, err := d.Info()
-		out[rel] = fi.Mode().String() + string(b)
-		return err
+		if err != nil {
+			return err
+		}
+		// Git keeps the executable bit only; the umask decides the others.
+		out[rel] = fmt.Sprintf("executable=%t %s", fi.Mode()&0o100 != 0, b)
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
