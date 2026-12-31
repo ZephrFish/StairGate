@@ -1,0 +1,39 @@
+# Sensitive repositories: own VM, model only, two people for every exception.
+version: 1
+kind: profile
+name: restricted
+filesystem:
+  workspace: rw
+network:
+  egress: []
+  max_bytes: 1GiB
+  max_requests: 5000
+model:
+  allow: ["claude-opus-*", "claude-sonnet-*", "claude-haiku-*", "claude-fable-*", "gpt-*"]
+  telemetry: false
+dlp:
+  formats: block
+  entropy: detect
+  canary: block
+limits:
+  max_agents: 1
+  duration: 2h
+  attempts: 1
+  cpus: 2
+  memory: 4GiB
+  pids: 256
+  workspace: 2GiB
+  max_tokens: 10000000
+  max_cost_usd: 20
+approvals:
+  operations:
+    egress: {tiers: 2, ttl: 30m}
+    file: {tiers: 2, ttl: 30m}
+    credential: {tiers: 2, ttl: 30m}
+    budget: {tiers: 2, ttl: 30m}
+    apply: {tiers: 2, ttl: 30m}
+  unattended: terminate
+  timeout: 30m
+isolation: vm
+observability:
+  process: required

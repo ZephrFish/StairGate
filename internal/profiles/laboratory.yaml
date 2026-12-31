@@ -1,0 +1,34 @@
+# Synthetic data only: no host environment, no credentials, no egress.
+version: 1
+kind: profile
+name: laboratory
+filesystem:
+  workspace: rw
+network:
+  egress: []
+model:
+  allow: ["claude-opus-*", "claude-sonnet-*", "claude-haiku-*", "claude-fable-*", "gpt-*"]
+  telemetry: false
+dlp:
+  formats: redact
+  entropy: detect
+  canary: block
+limits:
+  max_agents: 4
+  duration: 1h
+  attempts: 1
+  cpus: 2
+  memory: 2GiB
+  pids: 256
+  workspace: 1GiB
+  max_tokens: 5000000
+  max_cost_usd: 5
+approvals:
+  operations: {}
+  unattended: terminate
+environment:
+  class: laboratory
+  allow_env: []
+credentials: []
+observability:
+  process: required

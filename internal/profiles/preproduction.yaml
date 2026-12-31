@@ -1,0 +1,35 @@
+# Nothing is reachable until two people approve the exact destination or credential.
+version: 1
+kind: profile
+name: preproduction
+filesystem:
+  workspace: rw
+network:
+  egress: []
+model:
+  allow: ["claude-opus-*", "claude-sonnet-*", "claude-haiku-*", "claude-fable-*", "gpt-*"]
+  telemetry: false
+dlp:
+  formats: block
+  entropy: detect
+  canary: block
+limits:
+  max_agents: 1
+  duration: 4h
+  attempts: 1
+  cpus: 2
+  memory: 4GiB
+  pids: 512
+  workspace: 4GiB
+  max_tokens: 20000000
+  max_cost_usd: 25
+approvals:
+  operations:
+    egress: {tiers: 2, ttl: 30m}
+    credential: {tiers: 2, ttl: 30m}
+  unattended: terminate
+  timeout: 30m
+environment:
+  class: preproduction
+observability:
+  process: required

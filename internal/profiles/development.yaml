@@ -1,0 +1,40 @@
+# Attended work on a repository with the common package registries.
+version: 1
+kind: profile
+name: development
+filesystem:
+  workspace: rw
+network:
+  egress:
+    - {host: registry.npmjs.org, ports: [443], purpose: registry}
+    - {host: pypi.org, ports: [443], purpose: registry}
+    - {host: files.pythonhosted.org, ports: [443], purpose: registry}
+    - {host: crates.io, ports: [443], purpose: registry}
+    - {host: index.crates.io, ports: [443], purpose: registry}
+    - {host: static.crates.io, ports: [443], purpose: registry}
+    - {host: proxy.golang.org, ports: [443], purpose: registry}
+    - {host: sum.golang.org, ports: [443], purpose: registry}
+model:
+  allow: ["claude-opus-*", "claude-sonnet-*", "claude-haiku-*", "claude-fable-*", "gpt-*"]
+  telemetry: false
+dlp:
+  formats: redact
+  entropy: detect
+  canary: block
+limits:
+  max_agents: 4
+  duration: 8h
+  attempts: 2
+  cpus: 4
+  memory: 8GiB
+  pids: 1024
+  workspace: 4GiB
+approvals:
+  operations:
+    egress: {tiers: 1, ttl: 1h}
+    file: {tiers: 1, ttl: 1h}
+    apply: {tiers: 1, ttl: 1h}
+  unattended: pause
+  timeout: 1h
+observability:
+  process: best_effort

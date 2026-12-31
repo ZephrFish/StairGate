@@ -1,0 +1,33 @@
+# Unattended runs: nobody is there to approve, so nothing an agent can ask for is
+# approvable. Applying the result is an operator's step after the run.
+version: 1
+kind: profile
+name: overnight
+filesystem:
+  workspace: rw
+network:
+  egress: []
+model:
+  allow: ["claude-opus-*", "claude-sonnet-*", "claude-haiku-*", "claude-fable-*", "gpt-*"]
+  telemetry: false
+dlp:
+  formats: redact
+  entropy: detect
+  canary: block
+limits:
+  max_agents: 4
+  duration: 8h
+  attempts: 3
+  cpus: 4
+  memory: 8GiB
+  pids: 1024
+  workspace: 4GiB
+  min_free_disk: 25GB
+  max_tokens: 50000000
+  max_cost_usd: 50
+approvals:
+  operations:
+    apply: {tiers: 1, ttl: 1h}
+  unattended: terminate
+observability:
+  process: required
